@@ -1,0 +1,45 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+env/
+
+# Secrets and credentials
+.env
+.env.*
+*.env
+serviceAccountKey.json
+backend/serviceAccountKey.json
+secrets/
+*.secret
+*.pem
+*.key
+
+# Local data stores (vector DBs, etc.)
+data/
+
+# Frontend dependencies
+node_modules/
+dist/
+build/
+
+# Jupyter checkpoints
+.ipynb_checkpoints/
+
+# IDE configurations
+.vscode/
+.idea/
+*.suo
+*.swp
+
+# OS metadata
+.DS_Store
+Thumbs.db
