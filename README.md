@@ -38,6 +38,7 @@
 9. [Why LangChain + LangGraph](#9-why-langchain--langgraph)
 10. [API Reference](#10-api-reference)
 11. [Getting Started](#11-getting-started)
+12. [Future Deployment (Docker & Hugging Face Spaces)](#12-future-deployment-docker--hugging-face-spaces)
 
 ---
 
@@ -182,6 +183,7 @@ Enterprise Knowledge System 2.0/
 ├── .env.example
 ├── .gitignore
 ├── .python-version
+├── Dockerfile                       # Container image definition for future cloud deployment
 ├── pyproject.toml
 ├── README.md
 └── requirements.txt
@@ -510,3 +512,29 @@ cd frontend
 npm install
 npm run dev
 ```
+
+---
+
+## 12. Future Deployment (Docker & Hugging Face Spaces)
+
+A production **`Dockerfile`** is included in the repository root for future cloud deployment (exposing the FastAPI backend on port `7860` with writable `/app/data/vector_store` and `/tmp/huggingface` directories).
+
+### Deploying the Backend on Hugging Face Spaces (Docker SDK)
+
+1. **Create a Space**: Go to [huggingface.co/new-space](https://huggingface.co/new-space), choose **Docker → Blank** (requires a Hugging Face PRO plan for Docker Spaces, or use Railway / Google Cloud Run with the same `Dockerfile`).
+2. **Push the Repository to the Space**:
+   ```bash
+   git remote add hf https://huggingface.co/spaces/<your-hf-username>/<space-name>
+   git push hf main
+   ```
+   Hugging Face will automatically build the `Dockerfile` and start Uvicorn on port `7860`.
+3. **Configure Secrets & Variables** in Space **Settings → Variables and secrets**:
+   * **Secrets**: `GROQ_API_KEY`, `JWT_SECRET`, `FIREBASE_CREDENTIALS_JSON` *(single-line JSON from `backend/serviceAccountKey.json`)*, `LANGSMITH_API_KEY`
+   * **Variables**: `RAG_MODE=hybrid_rerank`, `LLM_MODEL=openai/gpt-oss-20b`, `RAG_TOP_K=5`, `RAG_MIN_SCORE=0.30`, `ALLOWED_ORIGINS=https://<your-frontend-domain>`, `LANGSMITH_TRACING=true`, `LANGSMITH_ENDPOINT=https://aws.api.smith.langchain.com`
+4. **Verify**: Open `https://<your-hf-username>-<space-name>.hf.space/health` and confirm `{"status": "ok"}`.
+
+### Deploying the Frontend on Vercel
+
+1. Import this GitHub repository in [vercel.com](https://vercel.com/) with **Root Directory** set to `frontend`.
+2. Set `VITE_API_BASE_URL` to your deployed backend URL and deploy.
+3. Add the resulting Vercel URL to `ALLOWED_ORIGINS` in your backend Space variables.
