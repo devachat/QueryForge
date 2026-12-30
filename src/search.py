@@ -1,5 +1,5 @@
-import numpy as np
-from typing import List, Dict, Any
+from typing import List, Dict, Any, Optional
+from langsmith import traceable
 from src.vectorstore import VectorStore
 from src.embeddings import EmbeddingManager
 
@@ -17,11 +17,13 @@ class RAGRetriever:
         self.vector_store = vector_store
         self.embedding_manager = embedding_manager
 
+    @traceable(run_type="retriever", name="chroma_dense_retrieve")
     def retrieve(
         self,
         query: str,
         top_k: int = 5,
-        score_threshold: float = 0.0
+        score_threshold: float = 0.0,
+        where: Optional[Dict[str, Any]] = None,
     ) -> List[Dict[str, Any]]:
         """
         Retrieve relevant documents for a query
@@ -29,25 +31,31 @@ class RAGRetriever:
         Args:
             query: The search query
             top_k: Number of top results to return
-            score_threshold: Minimum similarity score threshold
+            score_threshold: Minimum similarity score threshold (0.0 to 1.0)
+            where: Optional ChromaDB metadata filter (e.g. topic or source filter)
 
         Returns:
             List of retrieved documents
         """
-        print(f"\nRetrieving documents for query: '{query}'")
-        print(f"Top K: {top_k}")
-        print(f"Score Threshold: {score_threshold}")
+        total_docs = self.vector_store.collection.count()
+        if total_docs == 0:
+            print("Vector store collection is empty.")
+            return []
 
-        # Generate query embedding
+        n_results = min(max(1, top_k), total_docs)
         query_embedding = self.embedding_manager.generate_embeddings([query])[0]
+        space = (self.vector_store.collection.metadata or {}).get("hnsw:space", "l2")
 
         try:
-            # Search vector store
-            results = self.vector_store.collection.query(
-                query_embeddings=[query_embedding.tolist()],
-                n_results=top_k,
-                include=["documents", "metadatas", "distances"]
-            )
+            query_kwargs: Dict[str, Any] = {
+                "query_embeddings": [query_embedding.tolist()],
+                "n_results": n_results,
+                "include": ["documents", "metadatas", "distances"],
+            }
+            if where:
+                query_kwargs["where"] = where
+
+            results = self.vector_store.collection.query(**query_kwargs)
 
             retrieved_docs = []
 
@@ -60,22 +68,25 @@ class RAGRetriever:
                 for i, (doc_id, document, metadata, distance) in enumerate(
                     zip(ids, documents, metadatas, distances)
                 ):
-                    # Convert cosine distance to similarity score
-                    similarity_score = 1 - distance
+                    if space == "cosine":
+                        similarity_score = 1.0 - float(distance)
+                    elif space == "ip":
+                        similarity_score = float(1.0 - distance)
+                    else:
+                        # L2 squared distance for unit-normalized vectors: d^2 = 2 - 2*cos(theta)
+                        similarity_score = 1.0 - (float(distance) / 2.0)
+
+                    similarity_score = max(0.0, min(1.0, similarity_score))
 
                     if score_threshold <= 0.0 or similarity_score >= score_threshold:
                         retrieved_docs.append({
                             "id": doc_id,
                             "content": document,
                             "metadata": metadata,
-                            "similarity_score": similarity_score,
-                            "distance": distance,
+                            "similarity_score": round(similarity_score, 4),
+                            "distance": float(distance),
                             "rank": i + 1,
                         })
-
-                print(f"Retrieved {len(retrieved_docs)} documents")
-            else:
-                print("No documents found.")
 
             return retrieved_docs
 

@@ -12,26 +12,37 @@ venv/
 ENV/
 env/
 
-# Secrets and credentials
+# Secrets, API keys, and Firebase credentials
 .env
 .env.*
 *.env
+!.env.example
+!frontend/.env.example
 serviceAccountKey.json
-backend/serviceAccountKey.json
+**/serviceAccountKey.json
+*serviceAccount*.json
+*firebase-adminsdk*.json
 secrets/
 *.secret
 *.pem
 *.key
 
-# Local data stores (vector DBs, etc.)
+# Local data stores & experiment outputs
 data/
+*.sqlite3
+scripts/eval_results.json
+scripts/tuning_results.json
 
-# Frontend dependencies
+# Agent workspace customizations
+.agents/
+.agent/
+
+# Frontend dependencies & build outputs
 node_modules/
-dist/
-build/
+frontend/dist/
 
-# Jupyter checkpoints
+# Logs & Jupyter checkpoints
+*.log
 .ipynb_checkpoints/
 
 # IDE configurations

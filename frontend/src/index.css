@@ -238,7 +238,6 @@ body {
   color: var(--text-secondary);
   font-size: 0.9rem;
   position: relative;
-  group: true;
 }
 
 .chat-item:hover, .chat-item.active {
@@ -541,6 +540,76 @@ body {
   line-height: 1.6;
   color: var(--text-primary);
   white-space: pre-wrap;
+}
+
+.message-text.markdown-body {
+  white-space: normal;
+}
+
+.message-text.markdown-body p {
+  margin-bottom: 10px;
+}
+
+.message-text.markdown-body p:last-child {
+  margin-bottom: 0;
+}
+
+.message-text.markdown-body h1,
+.message-text.markdown-body h2,
+.message-text.markdown-body h3,
+.message-text.markdown-body h4 {
+  color: var(--text-primary);
+  font-weight: 600;
+  margin: 14px 0 6px;
+}
+
+.message-text.markdown-body h3 {
+  font-size: 1.08rem;
+}
+
+.message-text.markdown-body ul,
+.message-text.markdown-body ol {
+  margin: 8px 0 10px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.message-text.markdown-body strong {
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.message-text.markdown-body code {
+  background: rgba(255, 255, 255, 0.08);
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 0.9em;
+}
+
+.message-text.markdown-body blockquote {
+  border-left: 3px solid var(--accent-blue);
+  padding-left: 12px;
+  color: var(--text-secondary);
+  margin: 8px 0;
+}
+
+.message-text.markdown-body table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 10px 0;
+  font-size: 0.9rem;
+}
+
+.message-text.markdown-body th,
+.message-text.markdown-body td {
+  border: 1px solid var(--border-color);
+  padding: 8px 10px;
+  text-align: left;
+}
+
+.message-text.markdown-body th {
+  background: var(--bg-tertiary);
 }
 
 /* Citation Section */

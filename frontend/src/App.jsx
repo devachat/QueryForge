@@ -1,6 +1,8 @@
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useCallback } from 'react'
+import ReactMarkdown from 'react-markdown'
+import remarkGfm from 'remark-gfm'
 
-const API_BASE = 'http://localhost:8000'
+const API_BASE = import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000'
 
 function App() {
   // Authentication State
@@ -12,7 +14,6 @@ function App() {
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [username, setUsername] = useState('')
-  const [role, setRole] = useState('Employee')
   const [errorMsg, setErrorMsg] = useState('')
   const [loadingAuth, setLoadingAuth] = useState(false)
 
@@ -33,27 +34,12 @@ function App() {
 
   const messagesEndRef = useRef(null)
 
-  // Fetch current user details if token exists
-  useEffect(() => {
-    if (token) {
-      localStorage.setItem('token', token)
-      fetchUserProfile()
-      fetchChatsList()
-    } else {
-      localStorage.removeItem('token')
-      setUser(null)
-      setChats([])
-      setMessages([])
-      setCurrentChatId('')
-    }
-  }, [token])
+  const handleLogout = useCallback(() => {
+    setToken('')
+    localStorage.removeItem('token')
+  }, [])
 
-  // Scroll to bottom on new messages
-  useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
-  }, [messages, generating])
-
-  const fetchUserProfile = async () => {
+  const fetchUserProfile = useCallback(async () => {
     try {
       const res = await fetch(`${API_BASE}/api/auth/me`, {
         headers: { 'Authorization': `Bearer ${token}` }
@@ -68,9 +54,9 @@ function App() {
       console.error(err)
       handleLogout()
     }
-  }
+  }, [token, handleLogout])
 
-  const fetchChatsList = async () => {
+  const fetchChatsList = useCallback(async () => {
     try {
       const res = await fetch(`${API_BASE}/api/chats`, {
         headers: { 'Authorization': `Bearer ${token}` }
@@ -82,7 +68,27 @@ function App() {
     } catch (err) {
       console.error(err)
     }
-  }
+  }, [token])
+
+  // Fetch current user details if token exists
+  useEffect(() => {
+    if (token) {
+      localStorage.setItem('token', token)
+      fetchUserProfile()
+      fetchChatsList()
+    } else {
+      localStorage.removeItem('token')
+      setUser(null)
+      setChats([])
+      setMessages([])
+      setCurrentChatId('')
+    }
+  }, [token, fetchUserProfile, fetchChatsList])
+
+  // Scroll to bottom on new messages
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }, [messages, generating])
 
   const handleAuthSubmit = async (e) => {
     e.preventDefault()
@@ -92,7 +98,7 @@ function App() {
     const endpoint = isLogin ? '/api/auth/login' : '/api/auth/register'
     const body = isLogin 
       ? { email, password } 
-      : { username, email, password, role }
+      : { username, email, password }
 
     try {
       const res = await fetch(`${API_BASE}${endpoint}`, {
@@ -118,11 +124,6 @@ function App() {
     } finally {
       setLoadingAuth(false)
     }
-  }
-
-  const handleLogout = () => {
-    setToken('')
-    localStorage.removeItem('token')
   }
 
   const selectChat = async (chatId) => {
@@ -231,6 +232,7 @@ function App() {
           const data = await res.json()
           activeId = data.id
           setCurrentChatId(activeId)
+          fetchChatsList()
         } else {
           return
         }
@@ -354,20 +356,6 @@ function App() {
                 placeholder="••••••••"
               />
             </div>
-
-            {!isLogin && (
-              <div className="form-group">
-                <label className="form-label">Role Clearance</label>
-                <select
-                  className="form-select"
-                  value={role}
-                  onChange={(e) => setRole(e.target.value)}
-                >
-                  <option value="Employee">Employee</option>
-                  <option value="Supervisor">Supervisor</option>
-                </select>
-              </div>
-            )}
 
             <button type="submit" className="auth-btn" disabled={loadingAuth}>
               {loadingAuth ? 'Processing...' : isLogin ? 'Sign In' : 'Register'}
@@ -509,7 +497,7 @@ function App() {
               <line x1="3" y1="18" x2="21" y2="18"/>
             </svg>
           </button>
-          <div className="chat-header-title">Enterprise Knowledge Assistant</div>
+          <div className="chat-header-title">Enterprise Knowledge System 2.0</div>
           <div style={{ marginLeft: 'auto', fontSize: '0.85rem', color: 'var(--text-muted)' }}>
             RBAC Protocol Level: <strong style={{ color: user?.role === 'Supervisor' ? '#d3b3fc' : '#a8c7fa' }}>{user?.role}</strong>
           </div>
@@ -520,7 +508,7 @@ function App() {
           <div className="chat-empty-container">
             <div className="welcome-section">
               <h1 className="welcome-title">
-                Hello, <span className="welcome-gradient">{user?.username.split(' ')[0]}</span>
+                Hello, <span className="welcome-gradient">{user?.username ? user.username.split(' ')[0] : 'there'}</span>
               </h1>
               <p className="welcome-subtitle">Ask anything about the Employee Handbook.</p>
             </div>
@@ -556,8 +544,14 @@ function App() {
                   <div className="message-sender-name">
                     {msg.role === 'user' ? 'You' : 'Assistant'}
                   </div>
-                  <div className="message-text">
-                    {msg.content}
+                  <div className={`message-text ${msg.role === 'assistant' ? 'markdown-body' : ''}`}>
+                    {msg.role === 'assistant' ? (
+                      <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                        {msg.content}
+                      </ReactMarkdown>
+                    ) : (
+                      msg.content
+                    )}
                   </div>
                   
                   {/* Automated Citations Display */}
@@ -636,7 +630,7 @@ function App() {
             </div>
           </div>
           <div className="input-disclaimer">
-            RBAC Protocol Active. Sensitive pages or management procedures will be dynamically filtered based on your Employee clearance level.
+            Answers are grounded in company policy documents. Only Supervisors can upload new documents; all users can query uploaded documents.
           </div>
         </div>
       </main>
@@ -664,16 +658,12 @@ function App() {
                   <div className="drawer-meta-label">Retrieval Score</div>
                   <div className="drawer-meta-value">{(activeCitation.score * 100).toFixed(1)}%</div>
                 </div>
-                <div className="drawer-meta-card">
-                  <div className="drawer-meta-label">Security Clearance</div>
-                  <div className="drawer-meta-value" style={{ color: '#a8c7fa' }}>Employee Level</div>
-                </div>
               </div>
               
               <div className="drawer-content-section">
                 <div className="drawer-content-title">Handbook Excerpt</div>
                 <div className="drawer-content-text">
-                  {activeCitation.preview.replace(/\\n/g, '\n')}
+                  {(activeCitation.content || activeCitation.preview || '').replace(/\\n/g, '\n')}
                 </div>
               </div>
             </div>
