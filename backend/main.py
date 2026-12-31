@@ -31,7 +31,7 @@ from google.cloud.firestore_v1.base_query import FieldFilter
 load_dotenv(os.path.join(PROJECT_ROOT, ".env"))
 
 # Setup FastAPI App
-app = FastAPI(title="Enterprise Knowledge System 2.0 API", version="2.0.0")
+app = FastAPI(title="QueryForge: Enterprise RAG and Evaluation Platform API", version="2.0.0")
 
 # Enable CORS (explicit origins instead of wildcard with credentials)
 raw_origins = os.getenv("ALLOWED_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173")
@@ -98,6 +98,8 @@ from src.nlp_utils import (
 from src.vectorstore import VectorStore
 from src.search import RAGRetriever
 from src.pipeline import GroqLLM, AdvancedRAGPipeline
+from src.token_usage import track_token_usage
+from backend.token_limiter import TokenQuotaExceededError, TokenQuotaManager
 from src.rag_architectures import (
     AgenticHybridRAG,
     BM25Index,
@@ -132,6 +134,7 @@ agentic_rag = AgenticHybridRAG(
     reranker=reranker,
     top_k=RAG_TOP_K,
 ) if RAG_MODE == "agentic_hybrid" else None
+token_quota_manager = TokenQuotaManager(db=db)
 
 
 # Pydantic Schemas
@@ -278,7 +281,7 @@ def _ingest_pdf_sync(file_bytes: bytes, filename: str) -> Dict[str, Any]:
 # App Routes
 @app.get("/")
 def read_root():
-    return {"message": "Enterprise Knowledge System 2.0 API is running", "database": "Firestore connected"}
+    return {"message": "QueryForge: Enterprise RAG and Evaluation Platform API is running", "database": "Firestore connected"}
 
 
 @app.get("/health")
@@ -295,6 +298,9 @@ def health_check():
             "embedding": EMBEDDING_MODEL,
             "llm": LLM_MODEL,
             "rag_mode": RAG_MODE,
+        },
+        "limits": {
+            "user_daily_token_limit": token_quota_manager.default_daily_limit,
         },
     }
 
@@ -349,6 +355,14 @@ def get_me(current_user: dict = Depends(get_current_user)):
         "email": current_user["email"],
         "role": current_user.get("role", "Employee"),
     }
+
+
+@app.get("/api/usage")
+def get_token_usage(current_user: dict = Depends(get_current_user)):
+    return token_quota_manager.get_usage(
+        user_id=current_user["id"],
+        role=current_user.get("role", "Employee"),
+    )
 
 
 @app.get("/api/chats")
@@ -448,6 +462,51 @@ def send_chat_message(chat_id: str, data: MessageSend, current_user: dict = Depe
     if chat_data["user_id"] != current_user["id"]:
         raise HTTPException(status_code=403, detail="Forbidden")
 
+    user_role = current_user.get("role", "Employee")
+    try:
+        reservation = token_quota_manager.reserve_quota(
+            user_id=current_user["id"],
+            role=user_role,
+            message_text=user_msg_text,
+        )
+    except TokenQuotaExceededError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=str(exc),
+            headers={
+                "Retry-After": str(exc.retry_after_seconds),
+                "X-RateLimit-Limit": str(exc.token_limit),
+                "X-RateLimit-Remaining": "0",
+            },
+        )
+
+    usage_summary: Optional[Dict[str, Any]] = None
+    with track_token_usage() as usage_tracker:
+        try:
+            with tracing_context(
+                metadata={
+                    "role": user_role,
+                    "chat_id": chat_id,
+                    "user_id": current_user["id"],
+                    "agent_id": os.getenv("LANGSMITH_AGENT_ID", "queryforge"),
+                    "environment": os.getenv("LANGSMITH_AGENT_ENVIRONMENT", "local"),
+                },
+                tags=[f"role:{user_role}"],
+            ):
+                rag_result = execute_rag(user_msg_text, user_role)
+        except Exception as e:
+            raise HTTPException(status_code=502, detail=f"Failed to generate response: {e}")
+        finally:
+            usage_summary = token_quota_manager.finalize_usage(
+                user_id=current_user["id"],
+                role=user_role,
+                date_key=reservation["date_key"],
+                reserved_amount=reservation["reserved_amount"],
+                input_tokens=usage_tracker.input_tokens,
+                output_tokens=usage_tracker.output_tokens,
+                total_tokens=usage_tracker.total_tokens,
+            )
+
     user_msg_id = str(uuid.uuid4())
     user_msg = {
         "role": "user",
@@ -455,21 +514,6 @@ def send_chat_message(chat_id: str, data: MessageSend, current_user: dict = Depe
         "timestamp": utc_now_iso(),
     }
     db.collection("chats").document(chat_id).collection("messages").document(user_msg_id).set(user_msg)
-
-    try:
-        with tracing_context(
-            metadata={
-                "role": current_user.get("role", "Employee"),
-                "chat_id": chat_id,
-                "user_id": current_user["id"],
-                "agent_id": os.getenv("LANGSMITH_AGENT_ID", "enterprise-knowledge-system"),
-                "environment": os.getenv("LANGSMITH_AGENT_ENVIRONMENT", "local"),
-            },
-            tags=[f"role:{current_user.get('role', 'Employee')}"],
-        ):
-            rag_result = execute_rag(user_msg_text, current_user.get("role", "Employee"))
-    except Exception as e:
-        raise HTTPException(status_code=502, detail=f"Failed to generate response: {e}")
 
     assistant_msg_id = str(uuid.uuid4())
     assistant_msg = {
@@ -497,6 +541,7 @@ def send_chat_message(chat_id: str, data: MessageSend, current_user: dict = Depe
         "title": title,
         "message": assistant_msg,
         "user_message": user_msg,
+        "usage": usage_summary,
     }
 
 

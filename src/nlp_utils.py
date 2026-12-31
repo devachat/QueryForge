@@ -1,4 +1,4 @@
-"""NLP utilities for Enterprise Knowledge System:
+"""NLP utilities for QueryForge: Enterprise RAG and Evaluation Platform:
 1. Lexical normalization (tokenization, stopword removal, light lemmatization)
 2. HR & Enterprise acronym/synonym query expansion
 3. Structure-aware policy chunking (heading & paragraph boundaries)

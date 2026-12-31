@@ -1,7 +1,7 @@
 [project]
-name = "enterprise-knowledge-system-2.0"
+name = "queryforge"
 version = "2.0.0"
-description = "Role-based RAG knowledge assistant with FastAPI, ChromaDB, Groq, Firestore, and React"
+description = "QueryForge: Enterprise RAG and Evaluation Platform — role-based RAG knowledge assistant with FastAPI, ChromaDB, Groq, Firestore, and React"
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [

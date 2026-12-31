@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="frontend/public/favicon.svg" width="80" alt="Enterprise Knowledge System Logo"/>
+  <img src="frontend/public/favicon.svg" width="80" alt="QueryForge Logo"/>
 </p>
 
-<h1 align="center">Enterprise Knowledge System 2.0</h1>
+<h1 align="center">QueryForge: Enterprise RAG and Evaluation Platform</h1>
 
 <p align="center">
   <strong>A complete, end-to-end RAG application &amp; experimentation project — from PDF ingestion, custom NLP, and a full-stack React + FastAPI app to multi-architecture &amp; multi-model benchmarking on LangSmith</strong>
@@ -44,7 +44,7 @@
 
 ## 1. Overview
 
-**Enterprise Knowledge System 2.0** is a complete **end-to-end application and experimentation project** for Retrieval-Augmented Generation (RAG). It covers the full lifecycle in one repository: multi-format document ingestion, custom NLP preprocessing, vector + lexical indexing, a JWT-authenticated FastAPI backend, a React chat UI with structured Markdown output and page-level citations, live LangSmith tracing, and systematic experimentation across **5 RAG architectures** and **multiple LLMs**.
+**QueryForge: Enterprise RAG and Evaluation Platform** is a complete **end-to-end application and experimentation project** for Retrieval-Augmented Generation (RAG). It covers the full lifecycle in one repository: multi-format document ingestion, custom NLP preprocessing, vector + lexical indexing, a JWT-authenticated FastAPI backend with per-user token rate limiting, a React chat UI with structured Markdown output and page-level citations, live LangSmith tracing, and systematic experimentation across **5 RAG architectures** and **multiple LLMs**.
 
 Instead of guessing which RAG setup works best, this project empirically benchmarks all 5 architectures on LangSmith (`handbook_rag_eval`) and deploys the winning **Hybrid + Cross-Encoder Re-ranker (`hybrid_rerank`)** pipeline in production.
 
@@ -54,7 +54,7 @@ Instead of guessing which RAG setup works best, this project empirically benchma
 * **Custom NLP Pipeline**: Query intent routing, fuzzy typo correction (`difflib`), stopword removal and stemming, HR acronym expansion (`PTO`, `FMLA`, `WFH`, `COBRA`), and policy topic metadata enrichment.
 * **Page-Level Deduplicated Citations**: Multiple retrieved chunks from the same PDF page are grouped into a single citation badge showing the highest match score and combined page excerpts in an interactive citation drawer.
 * **Structured Markdown Output**: Assistant responses render formatted headings, bold text, bullet/numbered lists, tables, and inline `[1]`, `[2]` citations cleanly via `react-markdown` and `remark-gfm`.
-* **Role-Based Upload & Private Chat Isolation**: Only **Supervisors** can upload and ingest PDFs (`POST /api/documents/upload`), while both **Supervisors** and **Employees** can query all uploaded documents. Every chat session is strictly user-scoped.
+* **Role-Based Upload, Private Chat Isolation & Per-User Token Quotas**: Only **Supervisors** can upload and ingest PDFs (`POST /api/documents/upload`), while both **Supervisors** and **Employees** can query all uploaded documents. Every chat session is strictly user-scoped, and every user (Employee or Supervisor) has an isolated daily token quota (`USER_DAILY_TOKEN_LIMIT=50000`) enforced atomically via Firestore transactions (`429 Too Many Requests` when exhausted).
 * **5 Benchmarked RAG Architectures + Multi-Model Experimentation**: `basic_rag`, `vectorless_rag`, `hybrid_rag`, `hybrid_rerank_rag`, and `agentic_hybrid_rag` (LangGraph) implemented and evaluated on LangSmith, with support for benchmarking multiple Groq LLMs (`openai/gpt-oss-120b`, `openai/gpt-oss-20b`, `qwen/qwen3.8-27b`).
 
 ---
@@ -136,10 +136,11 @@ When given a mixed query with typos and an out-of-scope question (`"whts 5+5 and
 ## 4. Project Structure
 
 ```text
-Enterprise Knowledge System 2.0/
+QueryForge/
 ├── backend/
 │   ├── main.py                      # FastAPI server, JWT auth, chat CRUD, PDF ingestion, RAG routing
-│   └── seed.py                      # Seeds default Supervisor & Employee users into Firestore
+│   ├── seed.py                      # Seeds default Supervisor & Employee users into Firestore
+│   └── token_limiter.py             # Per-user Firestore transactional daily token quota manager
 ├── src/
 │   ├── __init__.py
 │   ├── data_loader.py               # Document loaders (PDF, TXT, CSV, XLSX, DOCX, JSON)
@@ -148,10 +149,13 @@ Enterprise Knowledge System 2.0/
 │   ├── pipeline.py                  # GroqLLM wrapper & AdvancedRAGPipeline
 │   ├── rag_architectures.py         # BM25Index, CrossEncoderReranker, Hybrid RRF, AgenticHybridRAG
 │   ├── search.py                    # ChromaDB dense cosine retriever
+│   ├── token_usage.py               # ContextVar accumulator for LLM token usage across RAG calls
 │   └── vectorstore.py               # ChromaDB PersistentClient & deterministic chunk IDs
 ├── scripts/
 │   ├── evaluate_rag.py              # LangSmith evaluation across architectures & LLMs
 │   └── tune_hyperparams.py          # 4-config hyperparameter tuning script on LangSmith
+├── tests/
+│   └── test_token_limiter.py        # Unit & FastAPI endpoint tests for per-user token quotas
 ├── frontend/
 │   ├── public/
 │   │   └── favicon.svg
@@ -213,7 +217,17 @@ Enterprise Knowledge System 2.0/
   ├── email: "supervisor@company.com"
   ├── password: "$2b$12$...[BCrypt Hash]"
   ├── role: "Supervisor" | "Employee"
-  └── created_at: "2026-07-08T11:45:00Z"
+  ├── created_at: "2026-07-08T11:45:00Z"
+  └── /token_usage/{YYYY-MM-DD}
+        ├── date: "2026-12-31"
+        ├── user_id: "{user_id}"
+        ├── role: "Supervisor" | "Employee"
+        ├── tokens_used: 1240
+        ├── tokens_reserved: 0
+        ├── input_tokens: 900
+        ├── output_tokens: 340
+        ├── requests_count: 3
+        └── updated_at: "2026-12-31T11:45:30Z"
 
 /chats/{chat_id}
   ├── user_id: "{user_id}"
@@ -228,6 +242,14 @@ Enterprise Knowledge System 2.0/
         ├── timestamp: "2026-07-08T11:45:10Z"
         └── sources: [{ source, page, score, content, preview }, ...]
 ```
+
+### Per-User Daily Token Quotas & Rate Limiting
+
+To prevent any single person—whether an **Employee** or a **Supervisor**—from monopolizing the shared LLM quota:
+
+* **Isolated Daily Budget**: Every authenticated user receives an independent daily token cap (`USER_DAILY_TOKEN_LIMIT=50000` by default, resetting at UTC midnight; optionally customizable per role via `EMPLOYEE_DAILY_TOKEN_LIMIT` and `SUPERVISOR_DAILY_TOKEN_LIMIT`).
+* **Transactional Pre-Flight Reservation**: `TokenQuotaManager` (`backend/token_limiter.py`) reserves an estimated token budget inside a Firestore transaction before invoking RAG (with a 120s TTL for crash recovery) and commits actual `input_tokens` + `output_tokens` in a `finally` block via `track_token_usage()` (`src/token_usage.py`).
+* **HTTP `429` Enforcement & UI Meter**: Exhausted users receive `429 Too Many Requests` with `Retry-After`, `X-RateLimit-Limit`, and `X-RateLimit-Remaining` headers, while other users continue uninterrupted. The React sidebar displays each user's live **Daily Token Quota** via `GET /api/usage`.
 
 ---
 
@@ -455,6 +477,7 @@ Live chat requests in `backend/main.py` are also traced in LangSmith via `@trace
 | `POST` | `/api/auth/register` | ❌ | Register a new `Employee` account |
 | `POST` | `/api/auth/login` | ❌ | Authenticate and receive JWT token |
 | `GET` | `/api/auth/me` | 🔐 | Get current user profile |
+| `GET` | `/api/usage` | 🔐 | Get authenticated user's daily token usage and remaining quota |
 | `GET` | `/api/chats` | 🔐 | List authenticated user's chats |
 | `POST` | `/api/chats/create` | 🔐 | Create a new chat session |
 | `GET` | `/api/chats/{id}` | 🔐 | Get messages for a chat (ownership verified) |
@@ -484,11 +507,12 @@ Fill in your keys in `.env`:
 GROQ_API_KEY="your_groq_api_key"
 JWT_SECRET="your_random_jwt_secret"
 RAG_MODE="hybrid_rerank"
+USER_DAILY_TOKEN_LIMIT="50000"
 LANGSMITH_TRACING="true"
 LANGSMITH_API_KEY="your_langsmith_api_key"
 LANGSMITH_ENDPOINT="https://aws.api.smith.langchain.com"
-LANGSMITH_PROJECT="enterprise-knowledge-system"
-LANGSMITH_AGENT_ID="enterprise-knowledge-system"
+LANGSMITH_PROJECT="queryforge"
+LANGSMITH_AGENT_ID="queryforge"
 LANGSMITH_AGENT_ENVIRONMENT="local"
 ```
 
@@ -511,6 +535,17 @@ uvicorn backend.main:app --host 0.0.0.0 --port 8000 --reload
 cd frontend
 npm install
 npm run dev
+```
+
+### 4. Run Tests & Frontend Checks
+```bash
+# Backend unit & FastAPI token-quota tests
+python -m unittest -v tests/test_token_limiter.py
+
+# Frontend lint & production build
+cd frontend
+npm run lint
+npm run build
 ```
 
 ---

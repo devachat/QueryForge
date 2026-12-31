@@ -32,6 +32,9 @@ function App() {
   const [uploadingDoc, setUploadingDoc] = useState(false)
   const [uploadStatus, setUploadStatus] = useState(null)
 
+  // Daily Token Quota State
+  const [tokenUsage, setTokenUsage] = useState(null)
+
   const messagesEndRef = useRef(null)
 
   const handleLogout = useCallback(() => {
@@ -70,20 +73,36 @@ function App() {
     }
   }, [token])
 
+  const fetchTokenUsage = useCallback(async () => {
+    try {
+      const res = await fetch(`${API_BASE}/api/usage`, {
+        headers: { 'Authorization': `Bearer ${token}` }
+      })
+      if (res.ok) {
+        const data = await res.json()
+        setTokenUsage(data)
+      }
+    } catch (err) {
+      console.error(err)
+    }
+  }, [token])
+
   // Fetch current user details if token exists
   useEffect(() => {
     if (token) {
       localStorage.setItem('token', token)
       fetchUserProfile()
       fetchChatsList()
+      fetchTokenUsage()
     } else {
       localStorage.removeItem('token')
       setUser(null)
       setChats([])
       setMessages([])
       setCurrentChatId('')
+      setTokenUsage(null)
     }
-  }, [token, fetchUserProfile, fetchChatsList])
+  }, [token, fetchUserProfile, fetchChatsList, fetchTokenUsage])
 
   // Scroll to bottom on new messages
   useEffect(() => {
@@ -272,8 +291,16 @@ function App() {
                   data.user_message || tempUserMsg, 
                   data.message]
         })
+        if (data.usage) {
+          setTokenUsage(data.usage)
+        } else {
+          fetchTokenUsage()
+        }
         fetchChatsList()
       } else {
+        if (res.status === 429) {
+          fetchTokenUsage()
+        }
         throw new Error(data.detail || 'Failed to generate response')
       }
     } catch (err) {
@@ -306,9 +333,9 @@ function App() {
       <div className="auth-container">
         <div className="auth-card">
           <div className="auth-header">
-            <h1 className="auth-title">Enterprise Assistant</h1>
+            <h1 className="auth-title">QueryForge</h1>
             <p className="auth-subtitle">
-              {isLogin ? 'Login to your account' : 'Create a new employee account'}
+              {isLogin ? 'Enterprise RAG & Evaluation Platform — Sign in' : 'Create a new employee account'}
             </p>
           </div>
           
@@ -468,6 +495,33 @@ function App() {
         </div>
 
         <div className="sidebar-footer">
+          {tokenUsage && (
+            <div className="quota-card">
+              <div className="quota-header">
+                <span>Daily Token Quota</span>
+                <span className={tokenUsage.tokens_remaining === 0 ? 'quota-exhausted' : ''}>
+                  {tokenUsage.tokens_used.toLocaleString()} / {tokenUsage.token_limit.toLocaleString()}
+                </span>
+              </div>
+              <div className="quota-bar-track">
+                <div
+                  className={`quota-bar-fill ${
+                    tokenUsage.tokens_remaining === 0
+                      ? 'danger'
+                      : tokenUsage.tokens_used / tokenUsage.token_limit >= 0.8
+                      ? 'warning'
+                      : ''
+                  }`}
+                  style={{
+                    width: `${Math.min(100, Math.round((tokenUsage.tokens_used / tokenUsage.token_limit) * 100))}%`
+                  }}
+                />
+              </div>
+              <div className="quota-subtext">
+                {tokenUsage.tokens_remaining.toLocaleString()} tokens remaining today
+              </div>
+            </div>
+          )}
           {user && (
             <div className="user-profile">
               <div className="user-avatar">
@@ -497,7 +551,7 @@ function App() {
               <line x1="3" y1="18" x2="21" y2="18"/>
             </svg>
           </button>
-          <div className="chat-header-title">Enterprise Knowledge System 2.0</div>
+          <div className="chat-header-title">QueryForge: Enterprise RAG and Evaluation Platform</div>
           <div style={{ marginLeft: 'auto', fontSize: '0.85rem', color: 'var(--text-muted)' }}>
             RBAC Protocol Level: <strong style={{ color: user?.role === 'Supervisor' ? '#d3b3fc' : '#a8c7fa' }}>{user?.role}</strong>
           </div>

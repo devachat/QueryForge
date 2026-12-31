@@ -345,7 +345,7 @@ class AgenticHybridRAG:
             "or is the question clearly out-of-scope of an employee handbook?\n"
             "Reply with ONLY one word: RELEVANT or REWRITE."
         )
-        resp = self.llm.llm.invoke([
+        resp = self.llm.invoke_messages([
             SystemMessage(content="You are a strict retrieval relevance grader."),
             HumanMessage(content=prompt),
         ])
@@ -359,7 +359,7 @@ class AgenticHybridRAG:
             "Rewrite the search query using formal HR / employee handbook terminology "
             "and keywords to improve document retrieval. Return ONLY the rewritten query."
         )
-        resp = self.llm.llm.invoke([
+        resp = self.llm.invoke_messages([
             SystemMessage(content="You optimize search queries for HR policy retrieval."),
             HumanMessage(content=prompt),
         ])
